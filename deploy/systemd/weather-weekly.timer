@@ -1,0 +1,9 @@
+[Unit]
+Description=網走 予報の週間成績を毎週日曜18時に送る
+
+[Timer]
+OnCalendar=Sun *-*-* 18:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

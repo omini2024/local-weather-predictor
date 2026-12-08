@@ -1,0 +1,9 @@
+[Unit]
+Description=網走の予報を毎日17時40分に実行
+
+[Timer]
+OnCalendar=*-*-* 17:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

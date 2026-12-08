@@ -1,0 +1,9 @@
+[Unit]
+Description=網走 予報の週間成績（メール送信）
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/weather-dl
+EnvironmentFile=%h/.config/weather-dl/smtp.env
+ExecStart=%h/weather-dl/.venv/bin/python weekly_report.py --mail
+TimeoutStartSec=300

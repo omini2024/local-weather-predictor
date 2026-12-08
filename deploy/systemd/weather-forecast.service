@@ -1,0 +1,11 @@
+[Unit]
+Description=網走 翌日の気象予報（メール送信）
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/weather-dl
+EnvironmentFile=%h/.config/weather-dl/smtp.env
+ExecStart=%h/weather-dl/.venv/bin/python predict_daily.py --mail
+TimeoutStartSec=900
