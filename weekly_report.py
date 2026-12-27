@@ -14,6 +14,10 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 
 import verify_ops as V
+try:
+    import heavy_precip as HP               # 多い降水のおそれ（試行）（無くても成績は出る）
+except Exception:
+    HP = None
 
 JST = timezone(timedelta(hours=9))
 SIX = ["0-6時", "6-12時", "12-18時", "18-24時"]
@@ -103,16 +107,26 @@ def main():
     print("\n".join(V.summary(v, f"運用開始（{v['target'].min():%-m/%-d}）から", gsm=True)))
     print()
     print("\n".join(V.watch(v)))
+    print(f"\n■ 許容範囲（気温 ±{V.TOL['tmin']:.0f}℃・風速 ±{V.TOL['ws']:.0f}m/s、目標 {V.TOL_GOAL:.0%} 以上）")
+    print("\n".join(V.tolerance_lines(wk, "この1週間")))
+    print("\n".join(V.tolerance_lines(v, "運用開始から")))
+    print("  大外れの日（この1週間、誤差 = 予報 − 実際）")
+    print("\n".join(V.big_miss_lines(v, first)))
     print("\n■ 降水の有無で分けた最大風速の誤差（運用開始から）")
     for name, m in [("降水あり（1mm以上）", v["rain_obs"] == 1), ("降水なし", v["rain_obs"] == 0)]:
         e = v.loc[m, "ws_err"].dropna()
         if len(e):
             print(f"  {name}  {len(e)} 日 / 平均誤差 {e.abs().mean():.2f}m/s / 偏り {e.mean():+.2f}")
     print("\n".join(rain6_report(wk, v)))
+    if HP is not None:
+        try:
+            print("\n".join(HP.weekly_lines(first, last)))
+        except Exception as ex:
+            print(f"\n  多い降水のおそれ（試行）の成績は表示できませんでした: {ex}")
     print("\n■ 1日ごと（誤差 = 予報 − 実際）")
     for _, r in wk.iterrows():
         print(f"  {r['target']:%-m/%-d}  最低 {r['tmin_err']:+.1f} / 最高 {r['tmax_err']:+.1f} / 風速 {r['ws_err']:+.1f}"
-              f" / 降水 {V.r10(r['rain_fc'])}%→{V.yn(r['rain_obs'])} / 10m/s以上 {V.r10(r['strong_fc'])}%→{V.yn(r['strong_obs'])}"
+              f" / 降水 {V.r10(r['rain_fc'])}%→{V.yn(r['rain_obs'])} / 10m/s以上 {V.r10(r['strong_fc'])}%{'（GSM %.1f）' % r['gsm_ws'] if r['gsm_ws'] >= V.STRONG_GSM else ''}→{V.yn(r['strong_obs'])}"
               f" / 風向 {r['wd_fc']}→{r['wd_obs'] or '—'}")
     print("\n平均誤差は誤差の絶対値の平均。偏りがマイナスなら低め（弱め）に予報している。")
     return first, last, len(wk)

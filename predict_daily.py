@@ -30,6 +30,11 @@ try:
     import west_alert as WA                 # 西風注意（試行）（無くても予報は出る）
 except Exception:
     WA = None
+try:
+    import heavy_precip as HP               # 多い降水のおそれ（試行）（無くても予報は出る）
+except Exception:
+    HP = None
+from verify_ops import STRONG_GSM
 from train_ops import NWP_OF, bias_feats, debias, net_pred, ridge_pred
 
 DATA, LOGS = Path("data"), Path("logs")
@@ -308,7 +313,7 @@ def main():
           "降水確率 0-6/6-12/12-18/18-24時": [r10(p[f"rain6f_{k}"]) for k in range(1, 5)],
           "日最大風速": round(float(p["ws_max"]), 1),
           "やや強い風以上(10m/s)の確率": r10(p["strong"]),
-          "強風の判定": "あり" if p["strong"] >= cut else "なし",
+          "強風の判定": "あり" if p["strong"] >= cut or x["nwp_ws_max"] >= STRONG_GSM else "なし",
           "日中の風向": to8(p["u_obs"], p["v_obs"]),
           "GSM そのまま 最低/最高/最大風速": [round(float(x["nwp_tmin_0_9"]), 1), round(float(x["nwp_tmax_9_18"]), 1),
                                     round(float(x["nwp_ws_max"]), 1)],
@@ -319,7 +324,7 @@ def main():
     print(f"  日中の最高気温 {fc['日中の最高気温(9-18時)']:>5.1f} ℃      （GSM そのまま {fc['GSM そのまま 最低/最高/最大風速'][1]:.1f}）")
     print(f"  降水確率       {fc['降水確率 0-24時']:>3d} %   6時間ごと {' / '.join(f'{v}%' for v in fc['降水確率 0-6/6-12/12-18/18-24時'])}")
     print(f"  日最大風速     {fc['日最大風速']:>5.1f} m/s    やや強い風以上の確率 {fc['やや強い風以上(10m/s)の確率']}%"
-          f"（{int(cut * 100)}%以上で強風あり → {fc['強風の判定']}）")
+          f"（{int(cut * 100)}%以上または GSM {STRONG_GSM:.0f}m/s以上で強風あり → {fc['強風の判定']}）")
     print(f"  日中の風向     {fc['日中の風向']}")
     sh = None
     if live:                                    # 影の運用：参考値（公式の予報には影響させない）
@@ -336,6 +341,14 @@ def main():
                 print(line)
         except Exception as ex:
             print(f"  西風注意（試行）は判定できませんでした: {ex}")
+    hp = None
+    if live:                                    # 多い降水のおそれ（試行）：公式の予報・件名には影響させない
+        try:
+            hp = HP.evaluate(h_fc, target)
+            for line in HP.note_lines(hp):
+                print(line)
+        except Exception as ex:
+            print(f"  多い降水のおそれ（試行）は判定できませんでした: {ex}")
     for n in notes:
         print(f"  ※ {n}")
 
@@ -377,6 +390,11 @@ def main():
             WA.log(row["issued"].iloc[0], target, wn)
         except Exception as ex:
             print(f"  西風注意の記録に失敗しました: {ex}")
+    if hp is not None:
+        try:
+            HP.log(row["issued"].iloc[0], target, hp)
+        except Exception as ex:
+            print(f"  多い降水のおそれの記録に失敗しました: {ex}")
 
     lg = pd.read_csv(log, parse_dates=["target"]).drop_duplicates("target", keep="last")
     full = pd.read_csv(DATA / "targets_jma.csv", parse_dates=["date"], index_col="date")
@@ -403,6 +421,11 @@ def main():
             print(line)
     except Exception as ex:
         print(f"  西風注意の成績は表示できませんでした: {ex}")
+    try:
+        for line in HP.report_lines():
+            print(line)
+    except Exception as ex:
+        print(f"  多い降水のおそれの成績は表示できませんでした: {ex}")
 
     chk, bad = [], []
     for f in sorted(LOGS.glob("amedas_*.csv"))[-7:]:

@@ -8,6 +8,13 @@
   data/・logs/・analysis/・研究用のスクリプトとモデルは書き出さない。
 ・書き出し先の .gitignore には data/・logs/ などを除外する行を追加する。
 ・運用中のファイルは読むだけで、変更しない。Git の操作（init・commit）もしない。
+
+公開用リポジトリ（~/local-weather-predictor）を更新する手順（運用側の変更を main に入れてから）:
+  cd ~/weather-dl && git pull && rm -rf /tmp/pub && python3 tools/export_public.py /tmp/pub \
+  && rsync -a --delete --exclude .git /tmp/pub/ ~/local-weather-predictor/ \
+  && cd ~/local-weather-predictor && git status
+  → 変更点を確認し、grep -rnE '/home/|@gmail|omni-2026' . --exclude-dir=.git で何も出ないことを
+    確かめてから git add -A && git commit && git push（作成者は noreply アドレス）
 """
 import argparse
 import shutil

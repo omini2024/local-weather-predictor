@@ -16,6 +16,13 @@ DATA, LOGS = Path("data"), Path("logs")
 DIR8 = ["北", "北東", "東", "南東", "南", "南西", "西", "北西"]
 TEST = {"tmin": 0.95, "tmax": 1.34, "ws": 1.11, "rain_acc": 0.84}   # 試験期間（2025-01〜2026-10）の成績
 STRONG_CUT = 0.3                                                       # この確率以上で「強風あり」
+STRONG_GSM = 10.0                                                      # または GSM そのままの最大風速がこれ以上で「強風あり」（2026-12-21 から）
+
+
+def strong_flag(prob, gsm_ws):
+    """強風あり：10m/s以上の確率が STRONG_CUT 以上、または GSM そのままの最大風速が STRONG_GSM 以上。"""
+    g = pd.to_numeric(gsm_ws, errors="coerce")
+    return (pd.to_numeric(prob, errors="coerce") >= STRONG_CUT) | (pd.Series(g) >= STRONG_GSM).to_numpy()
 
 
 def to8(u, v):
@@ -77,7 +84,7 @@ def day_report(r):
         f"      予報 {six_fc} %",
         f"      実際 {six_mm} mm",
         f"  最大風速  予報 {r['ws_fc']:.1f}m/s / 実際 {r['ws_obs']:.1f}m/s / 誤差 {r['ws_err']:+.1f}",
-        f"    10m/s以上 予報 {r10(r['strong_fc'])}%（{'あり' if r['strong_fc'] >= STRONG_CUT else 'なし'}）"
+        f"    10m/s以上 予報 {r10(r['strong_fc'])}%（{'あり' if bool(strong_flag(r['strong_fc'], r['gsm_ws'])) else 'なし'}）"
         f" / 実際 {yn(r['strong_obs'])}",
         f"  風向（6〜18時） 予報 {r['wd_fc']} / 実際 {r['wd_obs'] or '—'}{wd_ok}",
     ]
@@ -116,12 +123,70 @@ def summary(v, title, gsm=False):
         L.append(line)
     sv = v.dropna(subset=["strong_obs"])
     if len(sv):
-        f, o = sv["strong_fc"] >= STRONG_CUT, sv["strong_obs"] == 1
+        f, o = pd.Series(strong_flag(sv["strong_fc"], sv["gsm_ws"]), index=sv.index), sv["strong_obs"] == 1
         L.append(f"  10m/s以上の風  実際にあった日 {int(o.sum())} / 的中 {int((f & o).sum())}"
                  f" / 見逃し {int((~f & o).sum())} / 空振り {int((f & ~o).sum())}")
     wv = v[v["wd_obs"] != ""]
     if len(wv):
         L.append(f"  風向（8方位）  一致 {int((wv['wd_fc'] == wv['wd_obs']).sum())} / {len(wv)} 日")
+    return L
+
+
+TOL = {"tmin": 2.0, "tmax": 2.0, "ws": 2.0}        # 許容できる誤差（2026-12-21 決定：気温 ±2℃、風速 ±2m/s）
+TOL_GOAL = 0.9                                     # 目標：範囲内に収まる日の割合
+TOL_NAME = {"tmin": ("最低気温", "℃"), "tmax": ("最高気温", "℃"), "ws": ("最大風速", "m/s")}
+
+
+def tolerance_lines(v, title):
+    """許容範囲内に収まった日の割合（目標 TOL_GOAL）。"""
+    L = [f"  {title}"]
+    for key, (name, unit) in TOL_NAME.items():
+        e = v[f"{key}_err"].dropna()
+        if len(e) == 0:
+            continue
+        ok = int((e.abs() <= TOL[key]).sum())
+        rate = ok / len(e)
+        L.append(f"    {name}（±{TOL[key]:.0f}{unit}）  {ok} / {len(e)} 日（{rate:.0%}）"
+                 f" → {'目標達成' if rate >= TOL_GOAL else '目標未達'}")
+    return L
+
+
+def big_misses(v):
+    """許容範囲を外れた日（大外れ）。原因の手がかりとして、GSM そのままの誤差・降水・前日からの変化を付ける。"""
+    v = v.sort_values("target").reset_index(drop=True)
+    t = pd.to_datetime(v["target"])
+    prev_ok = (t - t.shift(1)).dt.days == 1
+    rows = []
+    for i, r in v.iterrows():
+        for key, (name, unit) in TOL_NAME.items():
+            e = r[f"{key}_err"]
+            if pd.isna(e) or abs(e) <= TOL[key]:
+                continue
+            g = r[f"gsm_{key}"] - r[f"{key}_obs"]
+            d = r[f"{key}_obs"] - v.loc[i - 1, f"{key}_obs"] if i > 0 and prev_ok[i] else np.nan
+            rows.append({"target": r["target"], "name": name, "unit": unit, "err": e, "gsm_err": g,
+                         "rain": r["rain_obs"], "change": d})
+    return pd.DataFrame(rows)
+
+
+def big_miss_lines(v, start=None):
+    """start 以降の大外れ（前日からの変化は start より前の日も使って求める）。"""
+    b = big_misses(v)
+    if start is not None and not b.empty:
+        b = b[pd.to_datetime(b["target"]) >= pd.Timestamp(start)]
+    if b.empty:
+        return ["    なし"]
+    L = []
+    for _, r in b.iterrows():
+        hint = []
+        if pd.notna(r["change"]):
+            hint.append(f"前日から {r['change']:+.1f}{r['unit']}")
+        if pd.notna(r["gsm_err"]):
+            hint.append(f"GSM そのまま {r['gsm_err']:+.1f}")
+        if pd.notna(r["rain"]):
+            hint.append("降水あり" if r["rain"] == 1 else "降水なし")
+        L.append(f"    {pd.Timestamp(r['target']):%-m/%-d}  {r['name']} {r['err']:+.1f}{r['unit']}"
+                 + (f"（{' / '.join(hint)}）" if hint else ""))
     return L
 
 
@@ -135,8 +200,10 @@ def watch(v):
     L.append(f"  1. 降水の日の風速  {len(e)} 日中 {under} 日で 1.5m/s 以上弱く予報"
              + (f"（偏り {e.mean():+.2f}）" if len(e) else "") + f" → {flag}（目安: 3回以上）")
     sv = v.dropna(subset=["strong_obs"])
-    miss = int(((sv["strong_fc"] < STRONG_CUT) & (sv["strong_obs"] == 1)).sum())
-    L.append(f"  2. 10m/s以上の見逃し  {miss} 回 → {'要検討' if miss >= 3 else '様子見'}（目安: 3回以上で基準 30% を見直し）")
+    flag = pd.Series(strong_flag(sv["strong_fc"], sv["gsm_ws"]), index=sv.index)
+    miss = int((~flag & (sv["strong_obs"] == 1)).sum())
+    L.append(f"  2. 10m/s以上の見逃し  {miss} 回 → {'要検討' if miss >= 3 else '様子見'}"
+             f"（目安: 3回以上で基準を見直し。基準は確率 30% 以上または GSM {STRONG_GSM:.0f}m/s 以上）")
     s = six_stack(v)
     wet6 = s[s["obs"] == 1]
     if len(wet6):
