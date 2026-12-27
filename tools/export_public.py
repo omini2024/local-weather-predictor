@@ -32,7 +32,7 @@ PUBLIC = [
     "deploy/systemd/weather-weekly.service", "deploy/systemd/weather-weekly.timer",
     # 運用
     "predict_daily.py", "weekly_report.py", "verify_ops.py", "ops_features.py",
-    "seq_kalman.py", "west_alert.py",
+    "seq_kalman.py", "west_alert.py", "heavy_precip.py",
     "models/ops/bundle.pt",
     # データの取得
     "fetch_jma_daily.py", "fetch_stations.py", "fetch_10min.py", "fetch_upper.py", "fetch_nwp.py",
